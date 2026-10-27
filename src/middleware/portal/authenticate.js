@@ -1,4 +1,5 @@
-﻿const { verifyAccessToken } = require('../../services/portal/token.service');
+const jwt = require('jsonwebtoken');
+const { verifyAccessToken } = require('../../services/portal/token.service');
 const { User } = require('../../models/portal');
 const AppError = require('../../utils/portal/AppError');
 const { USER_STATUS } = require('../../constants/portal/userStatus');
@@ -7,8 +8,7 @@ const { USER_STATUS } = require('../../constants/portal/userStatus');
  * Verifies the JWT access token on the Authorization header, loads the
  * current user from the database (so status/role/permission changes take
  * effect immediately rather than waiting for token expiry), and attaches
- * it as req.user. This is the ONLY source of truth for identity - client
- * claims (headers, body fields) about who the user is are never trusted.
+ * it as req.user. Supports both Portal JWT tokens and unified LauncherDesk tokens.
  */
 async function authenticate(req, res, next) {
   try {
@@ -20,14 +20,46 @@ async function authenticate(req, res, next) {
     }
 
     let decoded;
+    let isLegacy = false;
     try {
       decoded = verifyAccessToken(token);
     } catch (err) {
       if (err.name === 'TokenExpiredError') throw AppError.tokenExpired();
+      if (process.env.JWT_SECRET) {
+        try {
+          decoded = jwt.verify(token, process.env.JWT_SECRET);
+          isLegacy = true;
+        } catch (legacyErr) {
+          if (legacyErr.name === 'TokenExpiredError') throw AppError.tokenExpired();
+          throw AppError.tokenInvalid();
+        }
+      } else {
+        throw AppError.tokenInvalid();
+      }
+    }
+
+    const userId = decoded.sub || decoded.id;
+    if (!userId) {
       throw AppError.tokenInvalid();
     }
 
-    const user = await User.findById(decoded.sub);
+    let user = await User.findById(userId);
+    if (!user) {
+      // If user wasn't found in PortalUser, check if userId belongs to a LauncherDesk User
+      try {
+        const { User: LdUser } = require('../../models/User');
+        const ldUser = await LdUser.findById(userId).catch(() => null);
+        if (ldUser && ldUser.email) {
+          user = await User.findOne({ email: String(ldUser.email).toLowerCase().trim() });
+          if (!user) {
+            const { issuePortalSession } = require('../../services/portal/portalSession.service');
+            await issuePortalSession({ user: ldUser, req, res });
+            user = await User.findOne({ email: String(ldUser.email).toLowerCase().trim() });
+          }
+        }
+      } catch {}
+    }
+
     if (!user) {
       throw AppError.unauthenticated('User no longer exists.');
     }
@@ -35,8 +67,8 @@ async function authenticate(req, res, next) {
       throw AppError.accountDisabled();
     }
     // Logout-all / password change / disable bump tokenVersion, killing
-    // access tokens issued before the event.
-    if ((decoded.tv ?? 0) !== (user.tokenVersion ?? 0)) {
+    // access tokens issued before the event. Only check tv for non-legacy tokens.
+    if (!isLegacy && (decoded.tv ?? 0) !== (user.tokenVersion ?? 0)) {
       throw AppError.tokenInvalid('Session is no longer valid.');
     }
 

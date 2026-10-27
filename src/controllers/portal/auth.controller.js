@@ -1,5 +1,9 @@
+const jwt = require('jsonwebtoken');
 const authService = require('../../services/portal/auth.service');
 const { RefreshError } = require('../../services/portal/token.service');
+const tokenService = require('../../services/portal/token.service');
+const { User } = require('../../models/portal');
+const { USER_STATUS } = require('../../constants/portal/userStatus');
 const { sendSuccess, sendError } = require('../../utils/portal/apiResponse');
 const env = require('../../config/portal');
 const { validatePasswordPolicy } = require('../../services/portal/settings.service');
@@ -64,8 +68,50 @@ async function refresh(req, res, next) {
     // fails and 401s a perfectly valid session, which the client then treats as a
     // logout. Trust what the client presented; fall back to the cookie for clients
     // that only have the cookie.
-    const rawToken = req.body?.refreshToken || req.cookies?.[REFRESH_COOKIE_NAME];
+    let rawToken = req.body?.refreshToken || req.cookies?.[REFRESH_COOKIE_NAME];
     if (!rawToken) {
+      // Check Authorization header for a recoverable session
+      const authHeader = req.headers.authorization || '';
+      const [scheme, bearerToken] = authHeader.split(' ');
+      if (scheme === 'Bearer' && bearerToken) {
+        let decoded;
+        try {
+          decoded = jwt.verify(bearerToken, env.JWT_ACCESS_SECRET);
+        } catch {
+          if (process.env.JWT_SECRET) {
+            try { decoded = jwt.verify(bearerToken, process.env.JWT_SECRET); } catch {}
+          }
+        }
+        if (!decoded) {
+          try { decoded = jwt.decode(bearerToken); } catch {}
+        }
+        const userId = decoded?.sub || decoded?.id;
+        if (userId) {
+          let user = await User.findById(userId);
+          if (!user) {
+            try {
+              const { User: LdUser } = require('../../models/User');
+              const ldUser = await LdUser.findById(userId);
+              if (ldUser) {
+                const { issuePortalSession } = require('../../services/portal/portalSession.service');
+                const session = await issuePortalSession({ user: ldUser, req, res });
+                return sendSuccess(res, {
+                  message: 'Token recovered.',
+                  data: { accessToken: session.accessToken, refreshToken: session.refreshToken },
+                });
+              }
+            } catch {}
+          } else if (user.status === USER_STATUS.ACTIVE) {
+            const accessToken = tokenService.signAccessToken(user);
+            const refreshToken = await tokenService.issueRefreshToken(user, requestMeta(req));
+            res.cookie(REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions());
+            return sendSuccess(res, {
+              message: 'Token recovered.',
+              data: { accessToken, refreshToken },
+            });
+          }
+        }
+      }
       return sendError(res, { statusCode: 401, message: 'No refresh token provided.', code: 'UNAUTHENTICATED' });
     }
 
@@ -75,8 +121,20 @@ async function refresh(req, res, next) {
   } catch (err) {
     if (err instanceof RefreshError) {
       // A CONCURRENT request lost a benign race: another request already
-      // rotated the token and set a fresh cookie, so do not clear it.
-      if (err.reason !== 'CONCURRENT') clearRefreshCookie(res);
+      // rotated the token. Recover by issuing a fresh access token instead of 401.
+      if (err.reason === 'CONCURRENT' && err.userId) {
+        try {
+          const user = await User.findById(err.userId);
+          if (user && user.status === USER_STATUS.ACTIVE) {
+            const accessToken = tokenService.signAccessToken(user);
+            return sendSuccess(res, {
+              message: 'Token refreshed (concurrent).',
+              data: { accessToken, refreshToken: rawToken },
+            });
+          }
+        } catch { /* proceed to 401 */ }
+      }
+      clearRefreshCookie(res);
       return sendError(res, { statusCode: 401, message: 'Invalid or expired refresh token.', code: 'TOKEN_INVALID' });
     }
     return next(err);

@@ -13,8 +13,8 @@ const { LAUNCHERDESK_KB } = require('../data/knowledgeBase')
  */
 const GROQ_API_KEY = process.env.GROQ_API_KEY
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'
-const PRIMARY_MODEL = 'openai/gpt-oss-120b'
-const FALLBACK_MODEL = 'openai/gpt-oss-20b'
+const PRIMARY_MODEL = 'llama-3.3-70b-versatile'
+const FALLBACK_MODEL = 'llama-3.1-8b-instant'
 
 const FALLBACK_MSG = "Hi! I'm Sneha from LauncherDesk. How can I help your business today? Feel free to ask about our services, pricing, or message us on WhatsApp at +91 85488 54859."
 
