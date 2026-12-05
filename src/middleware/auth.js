@@ -53,12 +53,13 @@ async function userFromPortalToken(token) {
   if (!email) return null
   let bridged = await User.findOne({ email })
   if (!bridged) {
+    const bridgedRole = (portalUser.role === 'ADMIN' || portalUser.role === 'SUPER_ADMIN') ? 'admin' : 'user'
     bridged = await User.create({
       name: portalUser.name || email.split('@')[0],
       email,
       phone: portalUser.phone,
       password: crypto.randomBytes(24).toString('hex'), // never used to log in — identity comes from the Portal token
-      role: 'user',
+      role: bridgedRole,
       emailVerified: true,
       authProvider: 'portal',
     })

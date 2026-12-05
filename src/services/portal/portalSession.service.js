@@ -86,9 +86,12 @@ async function issuePortalSession({ user, rawPassword = null, req, res, targetRo
       require('./communication.service').sendClientWelcome(portalUser, clientDoc).catch(() => {});
     }
   } else {
-    // Portal user exists: ensure active and update role/permissions if upgraded
+    // Portal user exists: ensure active and only upgrade role/permissions (never downgrade an Admin/Super Admin)
     portalUser.status = USER_STATUS.ACTIVE;
-    if (targetPerms && portalUser.role !== targetRole) {
+    const ROLE_RANK = { [ROLES.CLIENT]: 1, [ROLES.ADMIN]: 2, [ROLES.SUPER_ADMIN]: 3 };
+    const currentRank = ROLE_RANK[portalUser.role] || 0;
+    const targetRank = ROLE_RANK[targetRole] || 0;
+    if (targetPerms && targetRank > currentRank) {
       portalUser.role = targetRole;
       portalUser.permissions = targetPerms;
     }
