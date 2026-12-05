@@ -55,7 +55,8 @@ const page = req => { const p = Math.max(1, parseInt(req.query.page, 10) || 1); 
 const wrap = fn => asyncHandler(async (req, res, next) => {
   try { await fn(req, res, next) } catch (e) { next(e instanceof AppError ? e : new AppError(e.message, e.statusCode || 500)) }
 })
-const isSuperAdmin = req => (process.env.SUPER_ADMIN_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean).includes(req.user.email.toLowerCase())
+const { isSuperAdminEmail } = require('../config/superAdmin')
+const isSuperAdmin = req => isSuperAdminEmail(req.user?.email)
 
 /* ── Orders ───────────────────────────────────────────────── */
 router.get('/orders', wrap(async (req, res) => {

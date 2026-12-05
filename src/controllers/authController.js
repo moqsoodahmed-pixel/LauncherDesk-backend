@@ -159,12 +159,23 @@ exports.login = asyncHandler(async (req, res, next) => {
   const normalizedEmail = String(email).toLowerCase().trim()
 
   const isDbReady = isDatabaseUsable()
+  const { isSuperAdminEmail, syncOwnerSuperAdminRecords } = require('../config/superAdmin')
+  const isOwner = isSuperAdminEmail(normalizedEmail)
   if (isDbReady) {
     const { User: PortalUser } = require('../models/portal')
     const existingPortal = await PortalUser.findOne({ email: normalizedEmail }).select('+passwordHash').catch(() => null)
     if (existingPortal) {
       const portalAuth = require('../services/portal/auth.service')
+      const { generateAdminCode } = require('../services/portal/idGenerator.service')
       const { REFRESH_COOKIE_NAME, refreshCookieOptions } = require('./portal/auth.controller')
+      const ldUser = await User.findOne({ email: normalizedEmail }).select('+password').catch(() => null)
+      if (isOwner) {
+        await syncOwnerSuperAdminRecords({ portalUser: existingPortal, ldUser, generateAdminCode })
+      } else if (process.env.NODE_ENV === 'production' && existingPortal.role !== 'CLIENT') {
+        existingPortal.role = 'CLIENT'
+        existingPortal.permissions = undefined
+        await existingPortal.save()
+      }
       let result
       try {
         result = await portalAuth.login({
@@ -176,7 +187,6 @@ exports.login = asyncHandler(async (req, res, next) => {
       } catch (err) {
         // If password failed against portalUser, check if the password matches in LauncherDesk User.
         // If so, synchronize the new password into portalUser and re-login.
-        const ldUser = await User.findOne({ email: normalizedEmail }).select('+password').catch(() => null)
         if (ldUser && (await ldUser.comparePassword(password))) {
           const { hashPassword } = require('../services/portal/password.service')
           existingPortal.passwordHash = await hashPassword(password)
@@ -224,8 +234,7 @@ exports.login = asyncHandler(async (req, res, next) => {
 
   const { isPortalRole, issuePortalSession } = require('../services/portal/portalSession.service')
   const roleUpper = String(user.role || '').toUpperCase()
-  const isSuperAdminEmail = normalizedEmail === 'moqsood@launcherdesk.com' || normalizedEmail === (process.env.ADMIN_EMAIL || '').toLowerCase()
-  const isPortalUser = isSuperAdminEmail || isPortalRole(user.role)
+  const isPortalUser = isOwner || isPortalRole(user.role)
 
   if (isDbReady && isPortalUser) {
     const session = await issuePortalSession({
@@ -233,7 +242,11 @@ exports.login = asyncHandler(async (req, res, next) => {
       rawPassword: password,
       req,
       res,
-      targetRoleOverride: (isSuperAdminEmail || roleUpper === 'SUPER_ADMIN') ? 'SUPER_ADMIN' : (roleUpper === 'ADMIN' ? 'ADMIN' : 'CLIENT')
+      targetRoleOverride: isOwner
+        ? 'SUPER_ADMIN'
+        : process.env.NODE_ENV === 'production'
+          ? 'CLIENT'
+          : (roleUpper === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : (roleUpper === 'ADMIN' ? 'ADMIN' : 'CLIENT'))
     })
     return res.status(200).json(session)
   }

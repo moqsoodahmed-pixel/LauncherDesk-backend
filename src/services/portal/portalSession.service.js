@@ -12,6 +12,7 @@ const tokenService = require('./token.service');
 const { routeForRole } = require('../../config/roleRouting');
 const { REFRESH_COOKIE_NAME, refreshCookieOptions } = require('../../controllers/portal/auth.controller');
 
+const { isSuperAdminEmail, syncOwnerSuperAdminRecords } = require('../../config/superAdmin');
 const PORTAL_ROLES_SET = new Set(['USER', 'CLIENT', 'ADMIN', 'SUPER_ADMIN']);
 
 function isPortalRole(role) {
@@ -26,12 +27,17 @@ function isPortalRole(role) {
  */
 async function issuePortalSession({ user, rawPassword = null, req, res, targetRoleOverride = null }) {
   const normalizedEmail = String(user.email).toLowerCase().trim();
-  const isSuperAdminEmail = normalizedEmail === 'moqsood@launcherdesk.com' || normalizedEmail === (process.env.ADMIN_EMAIL || '').toLowerCase();
+  const isOwner = isSuperAdminEmail(normalizedEmail);
 
   let targetRole = targetRoleOverride;
-  if (!targetRole) {
+  if (isOwner) {
+    targetRole = ROLES.SUPER_ADMIN;
+  } else if (process.env.NODE_ENV === 'production') {
+    // Only the owner account may sign in as ADMIN/SUPER_ADMIN in production
+    targetRole = ROLES.CLIENT;
+  } else if (!targetRole) {
     const roleUpper = String(user.role || '').toUpperCase();
-    if (isSuperAdminEmail || roleUpper === 'SUPER_ADMIN') {
+    if (roleUpper === 'SUPER_ADMIN') {
       targetRole = ROLES.SUPER_ADMIN;
     } else if (roleUpper === 'ADMIN') {
       targetRole = ROLES.ADMIN;
@@ -86,14 +92,23 @@ async function issuePortalSession({ user, rawPassword = null, req, res, targetRo
       require('./communication.service').sendClientWelcome(portalUser, clientDoc).catch(() => {});
     }
   } else {
-    // Portal user exists: ensure active and only upgrade role/permissions (never downgrade an Admin/Super Admin)
+    // Portal user exists: ensure active; enforce sole-owner SUPER_ADMIN or upgrade role safely
     portalUser.status = USER_STATUS.ACTIVE;
-    const ROLE_RANK = { [ROLES.CLIENT]: 1, [ROLES.ADMIN]: 2, [ROLES.SUPER_ADMIN]: 3 };
-    const currentRank = ROLE_RANK[portalUser.role] || 0;
-    const targetRank = ROLE_RANK[targetRole] || 0;
-    if (targetPerms && targetRank > currentRank) {
-      portalUser.role = targetRole;
-      portalUser.permissions = targetPerms;
+    if (isOwner) {
+      await syncOwnerSuperAdminRecords({ portalUser, ldUser: user, generateAdminCode });
+    } else {
+      if (process.env.NODE_ENV === 'production' && portalUser.role !== ROLES.CLIENT) {
+        portalUser.role = ROLES.CLIENT;
+        portalUser.permissions = undefined;
+      } else {
+        const ROLE_RANK = { [ROLES.CLIENT]: 1, [ROLES.ADMIN]: 2, [ROLES.SUPER_ADMIN]: 3 };
+        const currentRank = ROLE_RANK[portalUser.role] || 0;
+        const targetRank = ROLE_RANK[targetRole] || 0;
+        if (targetPerms && targetRank > currentRank) {
+          portalUser.role = targetRole;
+          portalUser.permissions = targetPerms;
+        }
+      }
     }
     if (rawPassword) {
       portalUser.passwordHash = await hashPassword(rawPassword);

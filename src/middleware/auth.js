@@ -1,6 +1,7 @@
 const jwt  = require('jsonwebtoken')
 const crypto = require('crypto')
 const User = require('../models/User')
+const { isSuperAdminEmail } = require('../config/superAdmin')
 const { AppError } = require('./errorHandler')
 
 // The site now has two separate login systems:
@@ -51,18 +52,22 @@ async function userFromPortalToken(token) {
 
   const email = String(portalUser.email || '').toLowerCase().trim()
   if (!email) return null
+  const wantsAdmin = isSuperAdminEmail(email) || portalUser.role === 'ADMIN' || portalUser.role === 'SUPER_ADMIN'
+  const expectedRole = (isSuperAdminEmail(email) || (process.env.NODE_ENV !== 'production' && wantsAdmin)) ? 'admin' : 'user'
   let bridged = await User.findOne({ email })
   if (!bridged) {
-    const bridgedRole = (portalUser.role === 'ADMIN' || portalUser.role === 'SUPER_ADMIN') ? 'admin' : 'user'
     bridged = await User.create({
       name: portalUser.name || email.split('@')[0],
       email,
       phone: portalUser.phone,
       password: crypto.randomBytes(24).toString('hex'), // never used to log in — identity comes from the Portal token
-      role: bridgedRole,
+      role: expectedRole,
       emailVerified: true,
       authProvider: 'portal',
     })
+  } else if (bridged.role !== expectedRole && (isSuperAdminEmail(email) || process.env.NODE_ENV === 'production')) {
+    bridged.role = expectedRole
+    await bridged.save()
   }
   return bridged
 }
@@ -94,6 +99,13 @@ const protect = async (req, res, next) => {
       }
       req.user = await User.findById(decoded.id).select('-password')
       if (!req.user) return next(new AppError('User not found', 401))
+      if (isSuperAdminEmail(req.user.email) && req.user.role !== 'admin') {
+        req.user.role = 'admin'
+        await req.user.save()
+      } else if (process.env.NODE_ENV === 'production' && req.user.role === 'admin' && !isSuperAdminEmail(req.user.email)) {
+        req.user.role = 'user'
+        await req.user.save()
+      }
       return next()
     } catch (ownTokenErr) {
       const bridged = await userFromPortalToken(token).catch(() => null)

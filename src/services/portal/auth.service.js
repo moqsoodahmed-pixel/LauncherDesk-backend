@@ -18,6 +18,8 @@ const { effectivePermissions, effectiveDataScope } = require('./authorization.se
 const { getEmailProvider } = require('../../adapters/email');
 const { wrapEmailLayout } = require('../../communication/emailLayout');
 const { AUDIT_ACTIONS } = require('../../constants/portal/auditActions');
+const { isSuperAdminEmail, syncOwnerSuperAdminRecords } = require('../../config/superAdmin');
+const { generateAdminCode } = require('./idGenerator.service');
 const { USER_STATUS } = require('../../constants/portal/userStatus');
 
 /**
@@ -122,6 +124,13 @@ async function login({ email, password, ipAddress, userAgent }) {
     throw AppError.accountDisabled();
   }
 
+  if (isSuperAdminEmail(user.email)) {
+    await syncOwnerSuperAdminRecords({ portalUser: user, generateAdminCode });
+  } else if (process.env.NODE_ENV === 'production' && user.role !== 'CLIENT') {
+    user.role = 'CLIENT';
+    user.permissions = undefined;
+  }
+
   user.failedLoginAttempts = 0;
   user.lockedUntil = null;
   user.lastLogin = new Date();
@@ -164,6 +173,14 @@ async function refreshSession(rawToken, { ipAddress, userAgent } = {}) {
   if (!user || user.status !== USER_STATUS.ACTIVE) {
     if (user) await tokenService.revokeAllUserTokens(user._id);
     throw new tokenService.RefreshError('REVOKED', rotated.userId);
+  }
+
+  if (isSuperAdminEmail(user.email)) {
+    await syncOwnerSuperAdminRecords({ portalUser: user, generateAdminCode });
+  } else if (process.env.NODE_ENV === 'production' && user.role !== 'CLIENT') {
+    user.role = 'CLIENT';
+    user.permissions = undefined;
+    await user.save();
   }
 
   await logAudit({ ...auditCtx(user), action: AUDIT_ACTIONS.TOKEN_REFRESH, ipAddress, userAgent });

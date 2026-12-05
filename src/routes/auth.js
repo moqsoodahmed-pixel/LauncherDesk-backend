@@ -55,33 +55,41 @@ router.post('/google-token', asyncHandler(async (req, res, next) => {
 
     if (!email) return next(new AppError('Google account has no email', 400))
 
+    const normalizedEmail = String(email).toLowerCase().trim()
+    const { isSuperAdminEmail, syncOwnerSuperAdminRecords } = require('../config/superAdmin')
+    const isOwner = isSuperAdminEmail(normalizedEmail)
+
     // Find existing user or create new one
-    let user = await User.findOne({ email })
+    let user = await User.findOne({ email: normalizedEmail })
     if (!user) {
         user = await User.create({
-            name: name || email.split('@')[0],
-            email,
+            name: name || normalizedEmail.split('@')[0],
+            email: normalizedEmail,
             password: googleId + process.env.JWT_SECRET,   // unusable password — OAuth users can't email-login
             googleId,
             avatar: picture,
-            role: 'user',
+            role: isOwner ? 'admin' : 'user',
             isActive: true,
             authProvider: 'google',
             emailVerified: true,
             emailVerifiedAt: new Date(),
         })
-    } else if (!user.googleId) {
-        // Existing email user — link Google account
-        user.googleId = googleId
-        user.authProvider = user.authProvider || 'local'
-        if (picture && !user.avatar) user.avatar = picture
-        await user.save()
+    } else {
+        if (!user.googleId) {
+            user.googleId = googleId
+            user.authProvider = user.authProvider || 'local'
+            if (picture && !user.avatar) user.avatar = picture
+            await user.save()
+        }
+        if (isOwner) {
+            await syncOwnerSuperAdminRecords({ ldUser: user })
+        }
     }
 
     if (!user.isActive) return next(new AppError('Account is deactivated. Contact support.', 403))
 
     const { isPortalRole, issuePortalSession } = require('../services/portal/portalSession.service')
-    if (isPortalRole(user.role)) {
+    if (isOwner || isPortalRole(user.role)) {
         const portalSession = await issuePortalSession({ user, req, res })
         return res.json(portalSession)
     }
@@ -129,29 +137,38 @@ router.post('/microsoft-token', asyncHandler(async (req, res, next) => {
 
     if (!email) return next(new AppError('Microsoft account has no email address', 400))
 
-    let user = await User.findOne({ email })
+    const normalizedEmail = String(email).toLowerCase().trim()
+    const { isSuperAdminEmail, syncOwnerSuperAdminRecords } = require('../config/superAdmin')
+    const isOwner = isSuperAdminEmail(normalizedEmail)
+
+    let user = await User.findOne({ email: normalizedEmail })
     if (!user) {
         user = await User.create({
-            name: name || email.split('@')[0],
-            email,
+            name: name || normalizedEmail.split('@')[0],
+            email: normalizedEmail,
             password: microsoftId + process.env.JWT_SECRET,
             microsoftId,
-            role: 'user',
+            role: isOwner ? 'admin' : 'user',
             isActive: true,
             authProvider: 'microsoft',
             emailVerified: true,
             emailVerifiedAt: new Date(),
         })
-    } else if (!user.microsoftId) {
-        user.microsoftId = microsoftId
-        user.authProvider = user.authProvider || 'local'
-        await user.save()
+    } else {
+        if (!user.microsoftId) {
+            user.microsoftId = microsoftId
+            user.authProvider = user.authProvider || 'local'
+            await user.save()
+        }
+        if (isOwner) {
+            await syncOwnerSuperAdminRecords({ ldUser: user })
+        }
     }
 
     if (!user.isActive) return next(new AppError('Account is deactivated. Contact support.', 403))
 
     const { isPortalRole, issuePortalSession } = require('../services/portal/portalSession.service')
-    if (isPortalRole(user.role)) {
+    if (isOwner || isPortalRole(user.role)) {
         const portalSession = await issuePortalSession({ user, req, res })
         return res.json(portalSession)
     }

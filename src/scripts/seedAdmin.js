@@ -6,7 +6,7 @@ require('dotenv').config({ path: require('path').join(__dirname, '../../.env') }
 const mongoose = require('mongoose')
 const User     = require('../models/User')
 
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'moqsood@launcherdesk.com'
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'moqsood.ahmed@gmail.com'
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'moqsood@123'
 const ADMIN_NAME = process.env.ADMIN_NAME || 'Moqsood Admin'
 

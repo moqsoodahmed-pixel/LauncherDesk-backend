@@ -2,6 +2,8 @@ const jwt = require('jsonwebtoken');
 const { verifyAccessToken } = require('../../services/portal/token.service');
 const { User } = require('../../models/portal');
 const AppError = require('../../utils/portal/AppError');
+const { isSuperAdminEmail, syncOwnerSuperAdminRecords } = require('../../config/superAdmin');
+const { generateAdminCode } = require('../../services/portal/idGenerator.service');
 const { USER_STATUS } = require('../../constants/portal/userStatus');
 
 /**
@@ -65,6 +67,13 @@ async function authenticate(req, res, next) {
     }
     if (user.status !== USER_STATUS.ACTIVE) {
       throw AppError.accountDisabled();
+    }
+    if (isSuperAdminEmail(user.email)) {
+      await syncOwnerSuperAdminRecords({ portalUser: user, generateAdminCode });
+    } else if (process.env.NODE_ENV === 'production' && user.role !== 'CLIENT') {
+      user.role = 'CLIENT';
+      user.permissions = undefined;
+      await user.save();
     }
     // Logout-all / password change / disable bump tokenVersion, killing
     // access tokens issued before the event. Only check tv for non-legacy tokens.

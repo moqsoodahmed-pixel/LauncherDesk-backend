@@ -115,7 +115,67 @@ async function backfillServiceVisibility() {
   }
 }
 
+// Ensures ONLY the designated owner account (moqsood.ahmed@gmail.com / SUPER_ADMIN_EMAILS)
+// holds SUPER_ADMIN / admin privileges, and upgrades any existing CLIENT/user record for
+// that owner automatically while demoting any other ADMIN/SUPER_ADMIN records to CLIENT/user.
+async function reconcileOwnerSuperAdmin() {
+  try {
+    const LdUser = require('../../models/User');
+    const { User: PortalUser } = require('../../models/portal');
+    const { generateAdminCode } = require('./idGenerator.service');
+    const { ALL_PERMISSIONS, CLIENT_PERMISSIONS } = require('../../constants/portal/permissions');
+    const { ROLES } = require('../../constants/portal/roles');
+    const { USER_STATUS } = require('../../constants/portal/userStatus');
+    const { getSuperAdminEmails, syncOwnerSuperAdminRecords } = require('../../config/superAdmin');
+
+    const superEmails = getSuperAdminEmails();
+
+    for (const email of superEmails) {
+      const [portalUser, ldUser] = await Promise.all([
+        PortalUser.findOne({ email }).select('+passwordHash'),
+        LdUser.findOne({ email }).select('+password'),
+      ]);
+
+      if (portalUser || ldUser) {
+        await syncOwnerSuperAdminRecords({ portalUser, ldUser, generateAdminCode });
+        if (!portalUser && ldUser) {
+          const adminCode = await generateAdminCode();
+          await PortalUser.create({
+            name: ldUser.name || 'Super Admin',
+            email,
+            passwordHash: ldUser.password,
+            role: ROLES.SUPER_ADMIN,
+            permissions: [...ALL_PERMISSIONS],
+            status: USER_STATUS.ACTIVE,
+            adminCode,
+            tokenVersion: 0,
+            notificationPreferences: { inAppEnabled: true },
+          });
+        }
+        logger.info(`[migration] Verified sole SUPER_ADMIN privileges for ${email}.`);
+      }
+    }
+
+    const portalDemote = await PortalUser.updateMany(
+      { email: { $nin: superEmails }, role: { $in: [ROLES.ADMIN, ROLES.SUPER_ADMIN] } },
+      { $set: { role: ROLES.CLIENT, permissions: [...CLIENT_PERMISSIONS] }, $unset: { adminCode: 1 } }
+    );
+    const ldDemote = await LdUser.updateMany(
+      { email: { $nin: superEmails }, role: 'admin' },
+      { $set: { role: 'user' } }
+    );
+    const pCount = portalDemote.modifiedCount ?? portalDemote.nModified ?? 0;
+    const lCount = ldDemote.modifiedCount ?? ldDemote.nModified ?? 0;
+    if (pCount > 0 || lCount > 0) {
+      logger.info(`[migration] Demoted ${pCount} portal and ${lCount} legacy non-owner admin record(s) to client/user.`);
+    }
+  } catch (err) {
+    logger.error('[migration] reconcileOwnerSuperAdmin failed:', err.message);
+  }
+}
+
 async function runPortalStartupMigrations() {
+  await reconcileOwnerSuperAdmin();
   await backfillAdminCodes();
   await backfillInvoiceNumbers();
   await backfillPaidOrderPayments();
