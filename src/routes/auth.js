@@ -7,25 +7,36 @@ const { register, login, getMe } = require('../controllers/authController')
 const { protect } = require('../middleware/auth')
 const { registerValidators, loginValidators, validate } = require('../middleware/validate')
 
+const DEFAULT_GOOGLE_CLIENT_ID = '770054467822-jgp4sk217pf9tunkifigfvj3ermu7fr4.apps.googleusercontent.com'
+
 // ── POST /api/auth/google-token ──────────────────────────────────────────────
 // Frontend sends the Google ID token or access token → we verify it → create/find user → return our JWT
 router.post('/google-token', asyncHandler(async (req, res, next) => {
     const { token, accessToken } = req.body
     if (!token && !accessToken) return next(new AppError('Google token is required', 400))
 
-    const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID
-    if (!GOOGLE_CLIENT_ID) return next(new AppError('Google OAuth not configured', 503))
+    const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || process.env.GOOGLE_OAUTH_CLIENT_ID || DEFAULT_GOOGLE_CLIENT_ID
 
     let email, name, googleId, picture
 
     if (accessToken) {
         // Verify and get user profile directly from Google API using access token
         try {
-            const googleRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                headers: { Authorization: `Bearer ${accessToken}` },
-            })
+            const [googleRes, infoRes] = await Promise.all([
+                fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                    headers: { Authorization: `Bearer ${accessToken}` },
+                }),
+                fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`).catch(() => null),
+            ])
             if (!googleRes.ok) {
                 return next(new AppError('Invalid or expired Google access token', 401))
+            }
+            if (infoRes && infoRes.ok) {
+                const info = await infoRes.json().catch(() => null)
+                const tokenAud = info?.aud || info?.azp
+                if (tokenAud && tokenAud !== GOOGLE_CLIENT_ID) {
+                    return next(new AppError('Google token client mismatch', 401))
+                }
             }
             const profile = await googleRes.json()
             email = profile.email
