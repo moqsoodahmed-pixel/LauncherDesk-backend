@@ -5,6 +5,10 @@ const { ROLES } = require('../constants/portal/roles');
 const { USER_STATUS } = require('../constants/portal/userStatus');
 
 const OWNER_SUPER_ADMIN_EMAIL = 'moqsood.ahmed@gmail.com';
+const OWNER_SUPER_ADMIN_EMAILS = [
+  'moqsood.ahmed@gmail.com',
+  'moqsood@launcherdesk.com',
+];
 
 function normalizeEmail(email) {
   return String(email || '').toLowerCase().trim();
@@ -15,7 +19,7 @@ function getSuperAdminEmails() {
     .split(',')
     .map(normalizeEmail)
     .filter(Boolean);
-  return [...new Set([OWNER_SUPER_ADMIN_EMAIL, ...configured])];
+  return [...new Set([...OWNER_SUPER_ADMIN_EMAILS, ...configured])];
 }
 
 function isSuperAdminEmail(email) {
@@ -82,6 +86,7 @@ async function syncOwnerSuperAdminRecords({ portalUser = null, ldUser = null, ge
 
 module.exports = {
   OWNER_SUPER_ADMIN_EMAIL,
+  OWNER_SUPER_ADMIN_EMAILS,
   normalizeEmail,
   getSuperAdminEmails,
   isSuperAdminEmail,
