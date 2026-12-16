@@ -255,6 +255,10 @@ async function changePassword(user, { currentPassword, newPassword, currentRefre
   withHash.passwordChangedAt = new Date();
   withHash.tokenVersion = (withHash.tokenVersion || 0) + 1;
   await withHash.save();
+  try {
+    const LdUser = require('../../models/User');
+    await LdUser.updateOne({ email: withHash.email }, { $set: { password: withHash.passwordHash } });
+  } catch { /* ignore when legacy model absent */ }
 
   let keepSessionId = null;
   if (currentRefreshToken) {
@@ -350,6 +354,10 @@ async function resetPassword({ token, newPassword, ipAddress, userAgent }) {
   user.failedLoginAttempts = 0;
   user.lockedUntil = null;
   await user.save();
+  try {
+    const LdUser = require('../../models/User');
+    await LdUser.updateOne({ email: user.email }, { $set: { password: user.passwordHash } });
+  } catch { /* ignore when legacy model absent */ }
 
   await tokenService.revokeAllUserTokens(user._id);
   await logAudit({ ...auditCtx(user), action: AUDIT_ACTIONS.PASSWORD_RESET_COMPLETED, ipAddress, userAgent });
