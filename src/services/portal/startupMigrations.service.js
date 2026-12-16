@@ -137,7 +137,14 @@ async function reconcileOwnerSuperAdmin() {
       ]);
 
       if (portalUser || ldUser) {
+        if (portalUser && (portalUser.failedLoginAttempts > 0 || portalUser.lockedUntil)) {
+          portalUser.failedLoginAttempts = 0;
+          portalUser.lockedUntil = null;
+        }
         await syncOwnerSuperAdminRecords({ portalUser, ldUser, generateAdminCode });
+        if (portalUser && portalUser.isModified()) {
+          await portalUser.save();
+        }
         if (!portalUser && ldUser) {
           const adminCode = await generateAdminCode();
           await PortalUser.create({

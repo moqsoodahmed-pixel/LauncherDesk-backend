@@ -152,6 +152,20 @@ exports.register = asyncHandler(async (req, res, next) => {
   return next(new AppError('Your account was created. Please sign in to continue.', 503))
 })
 
+const findWithGmailFallback = async (Model, normalizedEmail, selectExpr = null) => {
+  const query = (email) => {
+    const q = Model.findOne({ email })
+    return selectExpr ? q.select(selectExpr) : q
+  }
+  const exact = await query(normalizedEmail).catch(() => null)
+  if (exact) return exact
+  const m = normalizedEmail.match(/^([^@]+)@(gmail\.com|googlemail\.com)$/)
+  if (!m) return null
+  const dotless = `${m[1].replace(/\./g, '')}@${m[2]}`
+  if (dotless === normalizedEmail) return null
+  return query(dotless).catch(() => null)
+}
+
 // POST /api/auth/login — the ONE login for every role.
 exports.login = asyncHandler(async (req, res, next) => {
   const { email, password } = req.body
@@ -163,12 +177,13 @@ exports.login = asyncHandler(async (req, res, next) => {
   const isOwner = isSuperAdminEmail(normalizedEmail)
   if (isDbReady) {
     const { User: PortalUser } = require('../models/portal')
-    const existingPortal = await PortalUser.findOne({ email: normalizedEmail }).select('+passwordHash').catch(() => null)
+    const existingPortal = await findWithGmailFallback(PortalUser, normalizedEmail, '+passwordHash')
     if (existingPortal) {
+      const portalEmail = String(existingPortal.email || normalizedEmail).toLowerCase().trim()
       const portalAuth = require('../services/portal/auth.service')
       const { generateAdminCode } = require('../services/portal/idGenerator.service')
       const { REFRESH_COOKIE_NAME, refreshCookieOptions } = require('./portal/auth.controller')
-      const ldUser = await User.findOne({ email: normalizedEmail }).select('+password').catch(() => null)
+      const ldUser = await findWithGmailFallback(User, normalizedEmail, '+password')
       if (isOwner) {
         await syncOwnerSuperAdminRecords({ portalUser: existingPortal, ldUser, generateAdminCode })
       } else if (process.env.NODE_ENV === 'production' && existingPortal.role !== 'CLIENT') {
@@ -179,21 +194,23 @@ exports.login = asyncHandler(async (req, res, next) => {
       let result
       try {
         result = await portalAuth.login({
-          email: normalizedEmail,
+          email: portalEmail,
           password,
           ipAddress: req.ip,
           userAgent: req.headers['user-agent'],
         })
       } catch (err) {
-        // If password failed against portalUser, check if the password matches in LauncherDesk User.
-        // If so, synchronize the new password into portalUser and re-login.
+        // If password failed or portal account was locked while LauncherDesk User matches,
+        // synchronize passwordHash, clear stale lockouts, and complete login cleanly.
         if (ldUser && (await ldUser.comparePassword(password))) {
           const { hashPassword } = require('../services/portal/password.service')
           existingPortal.passwordHash = await hashPassword(password)
+          existingPortal.failedLoginAttempts = 0
+          existingPortal.lockedUntil = null
           existingPortal.status = 'ACTIVE'
           await existingPortal.save()
           result = await portalAuth.login({
-            email: normalizedEmail,
+            email: portalEmail,
             password,
             ipAddress: req.ip,
             userAgent: req.headers['user-agent'],
@@ -226,7 +243,7 @@ exports.login = asyncHandler(async (req, res, next) => {
   }
 
   // ── LauncherDesk account ───────────────────────────────────────────────────
-  const user = await User.findOne({ email: normalizedEmail }).select('+password')
+  const user = await findWithGmailFallback(User, normalizedEmail, '+password')
   if (!user || !(await user.comparePassword(password))) {
     return next(new AppError('Invalid email or password', 401))
   }
