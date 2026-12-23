@@ -1,7 +1,7 @@
 // e-Stamp checkout: charged = stamp duty (at actual, no GST) + LauncherDesk fees + 18% GST on the fees.
 // The price is recalculated on the server; the browser only sends the customer's choices.
 process.env.RAZORPAY_KEY_ID = 'rzp_test_x'
-process.env.RAZORPAY_KEY_SECRET = 'secret123'
+process.env.RAZORPAY_KEY_SECRET = require('node:crypto').randomBytes(32).toString('hex')
 const express = require('express')
 const request = require('supertest')
 

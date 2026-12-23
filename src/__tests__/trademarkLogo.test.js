@@ -1,6 +1,6 @@
 // Trademark checkout: optional brand logo upload — PDF only, max 5 MB.
 process.env.RAZORPAY_KEY_ID = 'rzp_test_x'
-process.env.RAZORPAY_KEY_SECRET = 'secret123'
+process.env.RAZORPAY_KEY_SECRET = require('node:crypto').randomBytes(32).toString('hex')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')

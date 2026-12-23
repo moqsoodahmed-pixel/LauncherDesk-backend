@@ -1,7 +1,7 @@
 // Service "Pay ₹X" buttons (e.g. DSC "₹4,200 + GST"): with addGst the amount
 // charged is the price + 18% GST, worked out on the server.
 process.env.RAZORPAY_KEY_ID = 'rzp_test_x'
-process.env.RAZORPAY_KEY_SECRET = 'secret123'
+process.env.RAZORPAY_KEY_SECRET = require('node:crypto').randomBytes(32).toString('hex')
 const express = require('express')
 const request = require('supertest')
 

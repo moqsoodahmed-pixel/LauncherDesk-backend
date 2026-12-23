@@ -10,7 +10,7 @@ const request = require('../node_modules/supertest')
 const jwt     = require('jsonwebtoken')
 
 // ─── Environment ──────────────────────────────────────────────────────────────
-process.env.JWT_SECRET           = 'test-secret-key-at-least-32-chars-long!'
+process.env.JWT_SECRET = require('node:crypto').randomBytes(32).toString('hex')
 process.env.JWT_EXPIRE           = '1h'
 process.env.NODE_ENV             = 'test'
 process.env.SALES_CREATE_SECRET  = 'test-sales-secret'

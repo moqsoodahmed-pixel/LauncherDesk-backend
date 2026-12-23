@@ -6,11 +6,11 @@
 const express = require('express')
 const request = require('supertest')
 
-process.env.JWT_SECRET = 'own-secret'
+process.env.JWT_SECRET = require('node:crypto').randomBytes(32).toString('hex')
 
 jest.mock('jsonwebtoken', () => ({
   verify: jest.fn((token, secret) => {
-    if (token === 'OWN_TOKEN' && secret === 'own-secret') return { id: 'own-user-1' }
+    if (token === 'OWN_TOKEN' && secret === process.env.JWT_SECRET) return { id: 'own-user-1' }
     const e = new Error('invalid'); throw e
   }),
 }))

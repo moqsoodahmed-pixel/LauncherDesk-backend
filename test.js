@@ -11,8 +11,11 @@
 
 // ─── CONFIG ──────────────────────────────────────────────────────────────────
 const BASE_URL    = process.env.API_URL || 'https://launcherdesk-backend-production.up.railway.app/api'
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'moqsood@launcherdesk.com'
-const ADMIN_PASS  = process.env.ADMIN_PASS  || 'moqsood@123'
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL
+const ADMIN_PASS = process.env.ADMIN_PASS
+if (!ADMIN_EMAIL?.trim() || !ADMIN_PASS?.trim()) {
+  throw new Error('Set ADMIN_EMAIL and ADMIN_PASS in the private environment before running this script')
+}
 
 // ─── COLOURS ─────────────────────────────────────────────────────────────────
 const C = {

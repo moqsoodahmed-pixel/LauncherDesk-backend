@@ -4,11 +4,9 @@ node_modules/
 # Environment & Secrets (NEVER COMMIT)
 .env
 .env.*
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-!.env.example
+*.env
+*.env.*
+/Sprint11-security-review/
 
 # Runtime, Storage & Uploads
 /uploads/
@@ -94,3 +92,55 @@ desktop.ini
 *.sqlite
 mongo-dump/
 dump/
+
+# Private release evidence
+/Sprint*-security-review/
+/Sprint*-review/
+/secret-scan*.json
+/security-reports/
+/customer-exports/
+
+# Release-only exclusions for local secrets and evidence
+*.env~
+*.env-*
+*.env_*
+*.pem
+*.key
+*.p12
+*.pfx
+*.credentials.json
+credentials.json
+service-account*.json
+/.npmrc
+/secrets/
+/credentials/
+/tokens/
+/passwords*
+/api-keys*
+/Sprint[0-9]*/
+/screenshots/
+/recordings/
+/diagnostics/
+/test-results/
+/playwright-report/
+/temporary-tests/
+*.webm
+/*.mp4
+/*.har
+/*.trace
+/*.log
+/*.bak
+/*.dump
+/*.sql
+/*.sqlite*
+/backups/
+/database-backups/
+/customer-data/
+/customers-export*
+/customer-export*
+/users-export*
+/dist/
+/build/
+/tmp/
+/.cache/
+/.vite/

@@ -36,13 +36,13 @@ auditLogSchema.index({ action: 1, createdAt: -1 });
 // anywhere in the codebase - this still closes off every bulk/direct path.
 const BLOCKED_MUTATION_MESSAGE = 'AuditLog records are append-only and can never be updated or deleted.';
 for (const method of ['updateOne', 'updateMany', 'findOneAndUpdate', 'findOneAndReplace', 'replaceOne']) {
-  auditLogSchema.pre(method, function blockMutation(next) {
-    next(new Error(BLOCKED_MUTATION_MESSAGE));
+  auditLogSchema.pre(method, function blockMutation() {
+    throw new Error(BLOCKED_MUTATION_MESSAGE);
   });
 }
 for (const method of ['deleteOne', 'deleteMany', 'findOneAndDelete', 'findOneAndRemove', 'remove']) {
-  auditLogSchema.pre(method, { document: true, query: true }, function blockDeletion(next) {
-    next(new Error(BLOCKED_MUTATION_MESSAGE));
+  auditLogSchema.pre(method, { document: true, query: true }, function blockDeletion() {
+    throw new Error(BLOCKED_MUTATION_MESSAGE);
   });
 }
 

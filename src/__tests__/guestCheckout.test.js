@@ -1,6 +1,6 @@
 // Guest checkout: price is computed on the server; signature proves payment.
 process.env.RAZORPAY_KEY_ID = 'rzp_test_x'
-process.env.RAZORPAY_KEY_SECRET = 'secret123'
+process.env.RAZORPAY_KEY_SECRET = require('node:crypto').randomBytes(32).toString('hex')
 const crypto = require('crypto')
 const express = require('express')
 const request = require('supertest')
@@ -50,7 +50,7 @@ test('rejects missing city / bad mobile / bad tier / unknown service', async () 
 })
 
 test('verify accepts a valid signature and rejects a forged one', async () => {
-  const sig = crypto.createHmac('sha256', 'secret123').update('order_1|pay_1').digest('hex')
+  const sig = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET).update('order_1|pay_1').digest('hex')
   const ok = await request(app).post('/api/payments/checkout/verify').send({ razorpay_order_id: 'order_1', razorpay_payment_id: 'pay_1', razorpay_signature: sig })
   expect(ok.status).toBe(200); expect(ok.body.orderNumber).toBe('LD-2026-000001')
   const bad = await request(app).post('/api/payments/checkout/verify').send({ razorpay_order_id: 'order_1', razorpay_payment_id: 'pay_1', razorpay_signature: 'a'.repeat(64) })

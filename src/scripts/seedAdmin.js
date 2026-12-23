@@ -6,8 +6,11 @@ require('dotenv').config({ path: require('path').join(__dirname, '../../.env') }
 const mongoose = require('mongoose')
 const User     = require('../models/User')
 
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'moqsood.ahmed@gmail.com'
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'moqsood@123'
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD
+if (!ADMIN_EMAIL?.trim() || !ADMIN_PASSWORD?.trim()) {
+  throw new Error('Set ADMIN_EMAIL and ADMIN_PASSWORD in the private environment before running this script')
+}
 const ADMIN_NAME = process.env.ADMIN_NAME || 'Moqsood Admin'
 
 const ADMIN = {
@@ -72,7 +75,6 @@ const ADMIN = {
 
     console.log('\n=======================================')
     console.log('  Email    : ' + ADMIN.email)
-    console.log('  Password : ' + ADMIN.password)
     console.log('  Roles    : LauncherDesk Admin & Portal Super Admin')
     console.log('=======================================\n')
   } catch (err) {

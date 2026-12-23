@@ -1,7 +1,7 @@
 // Trademark checkout: charged = professional fee + 18% GST (on the fee only) + government
 // fee (per class, by applicant type). Price comes from the server, never from the browser.
 process.env.RAZORPAY_KEY_ID = 'rzp_test_x'
-process.env.RAZORPAY_KEY_SECRET = 'secret123'
+process.env.RAZORPAY_KEY_SECRET = require('node:crypto').randomBytes(32).toString('hex')
 const express = require('express')
 const request = require('supertest')
 
