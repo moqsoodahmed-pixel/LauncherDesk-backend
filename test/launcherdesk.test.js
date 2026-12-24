@@ -7,6 +7,11 @@
  */
 
 const request = require('../node_modules/supertest')
+afterEach(() => {
+  delete require('mongoose').connection.readyState
+  jest.restoreAllMocks()
+})
+
 const jwt     = require('jsonwebtoken')
 
 // ─── Environment ──────────────────────────────────────────────────────────────
@@ -107,10 +112,21 @@ describe('POST /api/auth/register', () => {
     expect(res.body.success).toBe(false)
   })
 
+  // The combined registration flow also provisions the portal client.
   it('registers successfully → 201 with token', async () => {
     jest.spyOn(User, 'findOne').mockResolvedValue(null)
     const u = fakeUser()
     jest.spyOn(User, 'create').mockResolvedValue(u)
+    const { User: PortalUser, Client } = require('../src/models/portal')
+    const portal = { ...u, role: 'CLIENT', save: jest.fn().mockResolvedValue(true) }
+    Object.defineProperty(require('mongoose').connection, 'readyState', { value: 1, configurable: true })
+    jest.spyOn(PortalUser, 'findOne').mockResolvedValue(null)
+    jest.spyOn(PortalUser, 'create').mockResolvedValue(portal)
+    jest.spyOn(Client, 'create').mockResolvedValue({ _id: u._id })
+    jest.spyOn(require('../src/services/portal/idGenerator.service'), 'generateClientCode').mockResolvedValue('C-001')
+    jest.spyOn(require('../src/services/otpService'), 'sendOtp').mockResolvedValue()
+    jest.spyOn(require('../src/services/portal/communication.service'), 'sendClientWelcome').mockResolvedValue()
+    jest.spyOn(require('../src/services/portal/auth.service'), 'login').mockResolvedValue({accessToken:'fixture', refreshToken:'fixture'})
     const res = await request(app).post('/api/auth/register')
       .send({ name: 'New User', email: 'new@b.com', password: 'password123' })
     expect(res.status).toBe(201)
@@ -152,6 +168,10 @@ describe('POST /api/auth/login', () => {
   it('logs in successfully → 200 with token', async () => {
     const u = { ...fakeUser(), comparePassword: jest.fn().mockResolvedValue(true) }
     jest.spyOn(User, 'findOne').mockReturnValue({ select: jest.fn().mockResolvedValue(u) })
+    Object.defineProperty(require('mongoose').connection, 'readyState', { value: 1, configurable: true })
+    jest.spyOn(require('../src/models/portal').User, 'findOne').mockReturnValue({select: () => Promise.resolve(null)})
+    jest.spyOn(require('../src/services/portal/portalSession.service'), 'issuePortalSession')
+      .mockResolvedValue({ success: true, token: 'fixture', user: { role: 'CLIENT' } })
     const res = await request(app).post('/api/auth/login')
       .send({ email: 'a@b.com', password: 'pass123' })
     expect(res.status).toBe(200)
@@ -474,14 +494,21 @@ describe('POST /api/voiceflow/interact', () => {
   const ChatSession = require('../src/models/ChatSession')
   beforeEach(() => { jest.restoreAllMocks() })
 
-  it('rejects missing userId → 400', async () => {
+  const actor = fakeUser()
+  function auth() {
+    jest.spyOn(require('../src/models/User'), 'findById').mockReturnValue({ select: async () => actor })
+    return 'Bearer ' + makeToken(actor.role, actor._id.toString())
+  }
+
+  it('requires authentication before chat → 401', async () => {
     const res = await request(app).post('/api/voiceflow/interact')
       .send({ action: { type: 'launch' } })
-    expect(res.status).toBe(400)
+    expect(res.status).toBe(401)
   })
 
   it('rejects missing action → 400', async () => {
     const res = await request(app).post('/api/voiceflow/interact')
+      .set('Authorization', auth())
       .send({ userId: 'user123' })
     expect(res.status).toBe(400)
   })
@@ -492,12 +519,13 @@ describe('POST /api/voiceflow/interact', () => {
     // Stub the save method on the prototype so new instances use it
     jest.spyOn(ChatSession.prototype, 'save').mockResolvedValue(true)
     const res = await request(app).post('/api/voiceflow/interact')
+      .set('Authorization', auth())
       .send({ userId: 'u_test_launch', action: { type: 'launch' } })
     expect(res.status).toBe(200)
     expect(res.body.success).toBe(true)
     expect(Array.isArray(res.body.traces)).toBe(true)
     expect(res.body.traces[0].type).toBe('text')
-    expect(res.body.traces[0].payload.message).toContain("LauncherDesk AI")
+    expect(res.body.traces[0].payload.message).toMatch(/Sneha.*LauncherDesk/)
   })
 
   it('handles TEXT action → 200 with fallback when no Groq key', async () => {
@@ -508,15 +536,16 @@ describe('POST /api/voiceflow/interact', () => {
     }
     jest.spyOn(ChatSession, 'findOne').mockResolvedValue(mockSession)
     const res = await request(app).post('/api/voiceflow/interact')
+      .set('Authorization', auth())
       .send({ userId: 'u_test456', action: { type: 'text', payload: 'What services do you offer?' } })
     expect(res.status).toBe(200)
     expect(res.body.success).toBe(true)
-    expect(res.body.traces[0].payload.message).toContain("LauncherDesk AI")
+    expect(res.body.traces[0].payload.message).toMatch(/Sneha.*LauncherDesk/)
   })
 
   it('DELETE /session/:userId clears session → 200', async () => {
     jest.spyOn(ChatSession, 'deleteOne').mockResolvedValue({ deletedCount: 1 })
-    const res = await request(app).delete('/api/voiceflow/session/u_test123')
+    const res = await request(app).delete('/api/voiceflow/session/' + actor._id).set('Authorization', auth())
     expect(res.status).toBe(200)
     expect(res.body.success).toBe(true)
   })
@@ -558,9 +587,10 @@ describe('POST /api/payments/create-order', () => {
 })
 
 describe('POST /api/payments/verify', () => {
-  it('rejects unauthenticated → 401', async () => {
+  it('rejects missing guest verification fields → 400', async () => {
     const res = await request(app).post('/api/payments/verify').send({})
-    expect(res.status).toBe(401)
+    expect(res.status).toBe(400)
+    expect(res.body.success).toBe(false)
   })
 
   it('rejects missing signature data → 400', async () => {
@@ -1033,8 +1063,8 @@ describe('Rate limiter configuration (structural)', () => {
     require('path').join(__dirname, '../src/server.js'), 'utf8'
   )
 
-  it('global limiter set to 100 req/15min', () => {
-    expect(src).toContain('max: 100')
+  it('global limiter set to 200 req/15min', () => {
+    expect(src).toMatch(/const globalLimiter = rateLimit\(\{[^}]*max: .*: 200,/)
   })
 
   it('auth limiter set to 20 req/15min', () => {
